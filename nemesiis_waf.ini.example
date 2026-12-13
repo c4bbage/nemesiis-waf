@@ -1,0 +1,28 @@
+; nemesiis-waf Native IIS Global Module Configuration
+; Place beside nemesiis_waf_x64.dll / nemesiis_waf_x86.dll (default: C:\Program Files\nemesiis-waf\nemesiis_waf.ini).
+; Changes are hot-reloaded automatically every 5 seconds without iisreset.
+;
+; Emergency instant bypass (zero downtime): change enabled=1 to enabled=0.
+
+[nemesiis_waf]
+enabled=1
+
+; Built-in 0ms CVE-2026-142748 (NemesIIS) mode:
+;   strict         - Block ASP.NET codegen breakout, Unicode quotes/line separators, and dot/backslash traversal (recommended)
+;   observe_quotes - Block ASP.NET codegen breakout & traversal; log-only for standalone Unicode quotes in filenames
+;   off            - Disable built-in NemesIIS rules
+nemesiis_mode=strict
+
+; Optional external HTTP WAF Sidecar endpoint (leave empty for standalone 0ms NemesIIS-only protection)
+; Example: http://198.51.100.10:19490/internal/inspect
+inspect_url=
+inspect_token=
+
+; Sidecar latency budget and Fail-Open circuit breaker
+timeout_ms=30
+max_body_bytes=262144
+circuit_breaker_failures=5
+circuit_breaker_cooldown_sec=30
+
+; Local structured JSONL audit log (rotates automatically at 20 MiB to .1)
+audit_log_path=C:\ProgramData\nemesiis-waf\audit.jsonl

@@ -1,0 +1,94 @@
+name: Build and Release Windows IIS DLLs
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build x64/x86 DLLs, raw-TCP verifier, and run 79 unit tests
+        shell: cmd
+        run: |
+          build.bat
+
+      - name: Verify PE exports (undecorated RegisterModule) and minimal OS-only imports
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          echo === x64 EXPORTS ===
+          dumpbin /EXPORTS bin\nemesiis_waf_x64.dll | findstr /C:"RegisterModule"
+          echo === x64 IMPORTS ===
+          dumpbin /IMPORTS bin\nemesiis_waf_x64.dll | findstr /I ".dll"
+          echo === x86 EXPORTS ===
+          dumpbin /EXPORTS bin\nemesiis_waf_x86.dll | findstr /C:"RegisterModule"
+          echo === x86 IMPORTS ===
+          dumpbin /IMPORTS bin\nemesiis_waf_x86.dll | findstr /I ".dll"
+
+      - name: Package Windows deployment ZIP with SHA256SUMS
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $pkgName = "nemesiis-waf-$tag-windows"
+          $stage = Join-Path $env:RUNNER_TEMP $pkgName
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "bin") | Out-Null
+          Copy-Item "bin\nemesiis_waf_x64.dll" (Join-Path $stage "bin\")
+          Copy-Item "bin\nemesiis_waf_x86.dll" (Join-Path $stage "bin\")
+          Copy-Item "bin\nemesiis_waf_verify.exe" (Join-Path $stage "bin\")
+          Copy-Item "scripts\*" $stage
+          Copy-Item "nemesiis_waf.ini.example" $stage
+          Copy-Item "README.md" $stage
+          Copy-Item "LICENSE" $stage
+
+          Push-Location $stage
+          Get-ChildItem -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $rel = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLower()
+            "$hash  $rel"
+          } | Set-Content -Path "SHA256SUMS.txt" -Encoding ASCII
+          Pop-Location
+
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          $zipPath = "dist\$pkgName.zip"
+          Compress-Archive -Path $stage -DestinationPath $zipPath -Force
+          Get-FileHash -Algorithm SHA256 -Path $zipPath, "bin\nemesiis_waf_x64.dll", "bin\nemesiis_waf_x86.dll", "bin\nemesiis_waf_verify.exe" |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } |
+            Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ASCII
+          Get-Content "dist\SHA256SUMS.txt"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemesiis-waf-windows-binaries
+          path: |
+            bin/nemesiis_waf_x64.dll
+            bin/nemesiis_waf_x86.dll
+            bin/nemesiis_waf_verify.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" `
+            dist/*.zip `
+            bin/nemesiis_waf_x64.dll `
+            bin/nemesiis_waf_x86.dll `
+            bin/nemesiis_waf_verify.exe `
+            dist/SHA256SUMS.txt `
+            --title "nemesiis-waf ${{ github.ref_name }}" `
+            --notes "Prebuilt native IIS Global Module DLLs (x64 & x86) and zero-dependency raw-TCP verifier for CVE-2026-142748 (NemesIIS). Statically linked (/MT, _WIN32_WINNT=0x0600) with zero VC++ Redistributable dependency."
+        shell: pwsh

@@ -1,0 +1,9 @@
+*.obj
+*.exp
+*.lib
+*.pdb
+*.ilk
+dist/
+out/
+test_nemesiis.exe
+.DS_Store
